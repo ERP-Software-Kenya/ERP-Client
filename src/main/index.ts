@@ -1,7 +1,7 @@
 import * as fs from 'fs/promises';
 import { existsSync, readFileSync } from 'fs';
 import * as path from 'path';
-import { app, BrowserWindow, dialog, Menu, ipcMain, net } from 'electron';
+import { app, BrowserWindow, dialog, Menu, ipcMain, net, session } from 'electron';
 import { version as APP_VERSION } from '../../package.json';
 import { initSettingsStore, loadSettings, saveSettings } from './settings-store';
 import { initAutoUpdater } from './auto-updater';
@@ -243,6 +243,53 @@ async function createWindow(): Promise<void> {
 
 app.whenReady().then(async () => {
   initSettingsStore(app.getPath('userData'));
+
+  // Clerk's FAPI sets __client_uat and __session cookies with SameSite=Lax.
+  // Chromium blocks SameSite=Lax cookies on cross-origin POST requests (Electron
+  // renderer at localhost:5173 → clerk.mehtaassociates.me), so getToken({ skipCache })
+  // returns null and our backend receives requests with no Authorization header.
+  //
+  // Fix 1 — patch Set-Cookie on responses so new cookies are stored as SameSite=None.
+  session.defaultSession.webRequest.onHeadersReceived(
+    { urls: ['https://clerk.mehtaassociates.me/*'] },
+    (details, callback) => {
+      const headers: Record<string, string[]> = { ...(details.responseHeaders as Record<string, string[]>) };
+      const key = Object.keys(headers).find(k => k.toLowerCase() === 'set-cookie');
+      if (key) {
+        headers[key] = headers[key].map((cookie: string) => {
+          if (cookie.toLowerCase().includes('samesite=none')) return cookie;
+          return cookie.replace(/;\s*samesite=\w+/gi, '') + '; SameSite=None; Secure';
+        });
+      }
+      callback({ responseHeaders: headers });
+    },
+  );
+
+  // Fix 2 — explicitly inject all stored Clerk cookies into every outgoing request.
+  // This covers cookies that were stored before Fix 1 was active (e.g. from a previous
+  // Electron session) and ensures they are always sent even if Chromium's SameSite
+  // logic would otherwise suppress them.
+  session.defaultSession.webRequest.onBeforeSendHeaders(
+    { urls: ['https://clerk.mehtaassociates.me/*'] },
+    (details, callback) => {
+      session.defaultSession.cookies
+        .get({ url: 'https://clerk.mehtaassociates.me' })
+        .then((cookies) => {
+          if (!cookies.length) { callback({}); return; }
+          const cookieStr = cookies.map(c => `${c.name}=${c.value}`).join('; ');
+          const headers = { ...(details.requestHeaders as Record<string, string>) };
+          const existingKey = Object.keys(headers).find(k => k.toLowerCase() === 'cookie');
+          if (existingKey) {
+            headers[existingKey] += `; ${cookieStr}`;
+          } else {
+            headers['Cookie'] = cookieStr;
+          }
+          callback({ requestHeaders: headers });
+        })
+        .catch(() => callback({}));
+    },
+  );
+
   registerAppIpc();
   if (!isDev) {
     const rendererDir = path.join(__dirname, '../renderer');

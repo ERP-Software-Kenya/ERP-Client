@@ -88,10 +88,25 @@ export default function SignUp() {
     setErrorMsg(null);
     setLoading(true);
     try {
-      const result = await verifyEmailCode(clerk.client!.signUp, otpCode);
+      let result = await verifyEmailCode(clerk.client!.signUp, otpCode);
+      if (result.status === 'missing_requirements') {
+        const signUp = clerk.client!.signUp as unknown as { missingFields?: string[]; update: (u: Record<string, string>) => Promise<typeof result> };
+        const missing: string[] = signUp.missingFields ?? [];
+        const prefix = (email.split('@')[0].replace(/[^a-z0-9]/gi, '') || 'user').slice(0, 15);
+        const updates: Record<string, string> = {};
+        if (missing.includes('username')) updates.username = `${prefix}${Math.floor(1000 + Math.random() * 9000)}`;
+        if (missing.includes('first_name')) updates.firstName = prefix;
+        if (missing.includes('last_name')) updates.lastName = 'User';
+        if (missing.includes('password')) {
+          const bytes = new Uint8Array(12);
+          crypto.getRandomValues(bytes);
+          updates.password = Array.from(bytes).map(b => b.toString(16).padStart(2, '0')).join('') + 'Aa1!';
+        }
+        if (Object.keys(updates).length > 0) result = await signUp.update(updates);
+      }
       if (result.status === 'complete') {
         await activateSession(result.createdSessionId, refresh);
-        navigate('/verify-email');
+        navigate('/', { replace: true });
       } else {
         throw new Error(`Unexpected sign-up status: ${result.status}`);
       }
