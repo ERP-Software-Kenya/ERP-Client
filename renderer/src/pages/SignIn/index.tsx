@@ -11,6 +11,7 @@ import AuthBootScreen from '../../components/auth/AuthBootScreen';
 import LoginVisualPanel from '../../components/auth/LoginVisualPanel';
 import { getAppName } from '../../lib/branding';
 import { toast } from 'sonner';
+import { OrgOnboardingModal } from '../../features/onboarding/OrgOnboardingModal';
 
 export default function SignIn() {
   const { user, refresh, syncing, bootPhase } = useAuth();
@@ -23,6 +24,7 @@ export default function SignIn() {
   const [loading, setLoading] = useState(false);
   const [authMethod, setAuthMethod] = useState<'password' | 'otp'>('password');
   const [otpStage, setOtpStage] = useState<'send' | 'verify'>('send');
+  const [isOnboardingOpen, setIsOnboardingOpen] = useState(false);
   const [otpCode, setOtpCode] = useState('');
 
   useEffect(() => {
@@ -139,6 +141,7 @@ export default function SignIn() {
   };
 
   return (
+    <>
     <div className="min-h-screen flex bg-background text-foreground">
       <LoginVisualPanel />
 
@@ -245,14 +248,13 @@ export default function SignIn() {
               </Button>
               <p className="text-center text-sm text-muted-foreground">
                 New organization?{' '}
-                <a
-                  href={import.meta.env.VITE_WEB_ERP_URL ?? 'https://erp-web-kenya.netlify.app'}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="text-primary underline underline-offset-2"
+                <button
+                  type="button"
+                  onClick={() => setIsOnboardingOpen(true)}
+                  className="text-primary underline underline-offset-2 cursor-pointer"
                 >
                   Create Organization
-                </a>
+                </button>
               </p>
             </form>
           ) : (
@@ -341,19 +343,24 @@ export default function SignIn() {
               </Button>
               <p className="text-center text-sm text-muted-foreground">
                 New organization?{' '}
-                <a
-                  href={import.meta.env.VITE_WEB_ERP_URL ?? 'https://erp-web-kenya.netlify.app'}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="text-primary underline underline-offset-2"
+                <button
+                  type="button"
+                  onClick={() => setIsOnboardingOpen(true)}
+                  className="text-primary underline underline-offset-2 cursor-pointer"
                 >
                   Create Organization
-                </a>
+                </button>
               </p>
             </div>
           )}
         </div>
       </div>
     </div>
+
+    <OrgOnboardingModal
+      open={isOnboardingOpen}
+      onClose={() => setIsOnboardingOpen(false)}
+    />
+    </>
   );
 }

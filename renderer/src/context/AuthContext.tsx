@@ -20,6 +20,8 @@ type AuthContextType = {
   bootPhase: AuthBootPhase | null;
   /** Set when sign-in succeeded but the account still has an unfinished Clerk step we could not resolve. */
   sessionIssue: string | null;
+  /** True when Clerk session is pending because the user has no organization yet (choose-organization task). */
+  needsOrgSetup: boolean;
   logout: () => Promise<void>;
   refresh: () => Promise<void>;
 };
@@ -30,11 +32,22 @@ const API_BASE = import.meta.env.VITE_API_BASE_URL || 'http://51.20.217.230:1000
 
 type ClerkResources = Parameters<Parameters<typeof clerk.addListener>[0]>[0];
 
-configureApi(API_BASE, ({ forceRefresh } = {}) =>
-  clerk.session
-    ? clerk.session.getToken({ skipCache: forceRefresh === true })
-    : Promise.resolve(null),
-);
+// After setActive, Clerk caches the new JWT from the touch response in memory.
+// Poll getToken() WITHOUT skipCache to read that cache — no cross-origin Clerk
+// network call required. Using skipCache: true forces a network POST to Clerk's
+// tokens endpoint which fails in both Electron and browser due to SameSite=Lax
+// cookie restrictions, returning null and potentially corrupting Clerk's session state.
+async function getClerkTokenWithRetry(_forceRefresh: boolean): Promise<string | null> {
+  if (!clerk.session) return null;
+  for (let i = 0; i < 15; i++) {
+    const token = await clerk.session?.getToken();
+    if (token) return token;
+    if (i < 14) await new Promise<void>((r) => setTimeout(r, 150));
+  }
+  return null;
+}
+
+configureApi(API_BASE, ({ forceRefresh } = {}) => getClerkTokenWithRetry(forceRefresh === true));
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -71,6 +84,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [syncing, setSyncing] = useState(false);
   const [bootPhase, setBootPhase] = useState<AuthBootPhase | null>('starting');
   const [sessionIssue, setSessionIssue] = useState<string | null>(null);
+  const [needsOrgSetup, setNeedsOrgSetup] = useState(false);
   const sessionIssueRef = useRef<string | null>(null);
   const setIssue = (value: string | null) => {
     sessionIssueRef.current = value;
@@ -101,6 +115,23 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }
 
       setIssue(null);
+
+      // Clerk sessions with status "pending" + task "choose-organization" mean the user
+      // has no org yet. Our backend rejects pending JWTs outright — don't attempt sync.
+      // Route directly to CreateOrganization; the sign-out button there is the escape
+      // hatch if the token is stale. Never call clerk.signOut() here: it races with an
+      // active OTP verification and produces "You are signed out" mid-flow.
+      {
+        const s = clerk.session as unknown as { status?: string; tasks?: { key: string }[] };
+        if (s.status === 'pending' && (s.tasks ?? []).some(t => t.key === 'choose-organization')) {
+          setNeedsOrgSetup(true);
+          setBootPhase(null);
+          setLoading(false);
+          return;
+        }
+      }
+      setNeedsOrgSetup(false);
+
       setBootPhase('session');
       syncingRef.current = true;
       setSyncing(true);
@@ -241,6 +272,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     // Invalidate any in-flight refresh before signOut so Login won't flash "Signing you in…".
     signingOut.current = true;
     setIssue(null);
+    setNeedsOrgSetup(false);
     authEpoch.current += 1;
     syncingRef.current = false;
     setSyncing(false);
@@ -290,7 +322,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   return (
-    <AuthContext.Provider value={{ user, loading, syncing, bootPhase, sessionIssue, logout, refresh }}>
+    <AuthContext.Provider value={{ user, loading, syncing, bootPhase, sessionIssue, needsOrgSetup, logout, refresh }}>
       {!loading ? children : <AuthBootScreen phase="starting" />}
     </AuthContext.Provider>
   );

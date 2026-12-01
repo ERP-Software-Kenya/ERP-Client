@@ -6,7 +6,6 @@ import { Label } from '../../components/ui/label';
 import { toast } from 'sonner';
 import { useAuth } from '../../context/AuthContext';
 import { clerk } from '../../lib/clerk';
-import { AuthService } from '../../services/auth.service';
 
 function slugify(value: string): string {
   return value
@@ -20,30 +19,58 @@ export default function CreateOrganization() {
   const [name, setName] = useState('');
   const [slug, setSlug] = useState('');
   const [loading, setLoading] = useState(false);
-  const { user, refresh } = useAuth();
+  const { user, refresh, needsOrgSetup, logout } = useAuth();
   const navigate = useNavigate();
 
-  if (!user) return <Navigate to="/login" replace />;
-  if (user.organization) return <Navigate to="/" replace />;
+  // Allow access when the Clerk session is pending org setup (new user, no backend user yet).
+  if (!user && !needsOrgSetup) return <Navigate to="/login" replace />;
+  if (user?.organization) return <Navigate to="/" replace />;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoading(true);
     let clerkOrg: Awaited<ReturnType<typeof clerk.createOrganization>> | undefined;
+    let backendDone = false;
     try {
+      // Capture the JWT NOW — before createOrganization() corrupts Clerk's token cache.
+      // clerk.createOrganization() updates the SDK's internal session state (new membership),
+      // which clears lastActiveToken. Any token fetch after that returns null until a full
+      // touch+tokens round-trip completes — which is unreliable here. Grabbing it first
+      // guarantees we have a valid JWT for the backend call regardless of what Clerk does
+      // internally. Works for both pending sessions (OTP flow) and active sessions (password).
+      const token = await clerk.session?.getToken() ?? null;
+      if (!token) {
+        throw new Error('Your session expired — please sign in again');
+      }
+
       clerkOrg = await clerk.createOrganization({ name: name.trim() });
-      await clerk.setActive({ organization: clerkOrg.id });
-      await AuthService.createOrganization({
-        name: name.trim(),
-        slug: slug.trim(),
-        clerkOrgId: clerkOrg.id,
+
+      // Use the pre-fetched token directly (bypasses the token provider, which would
+      // return null after createOrganization() cleared lastActiveToken).
+      const apiBase = (import.meta.env.VITE_API_BASE_URL as string | undefined) ?? '';
+      const resp = await fetch(`${apiBase}/api/v1/auth/organizations`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${token}`,
+        },
+        body: JSON.stringify({ name: name.trim(), slug: slug.trim(), clerkOrgId: clerkOrg.id }),
       });
+      if (!resp.ok) {
+        const errorBody = await resp.json().catch(() => ({})) as Record<string, unknown>;
+        throw new Error((errorBody.message as string | undefined) || `HTTP ${resp.status}`);
+      }
+      backendDone = true;
+
+      // DB record exists — now activate the org in Clerk so the JWT reflects the new org.
+      await clerk.setActive({ organization: clerkOrg.id });
       await refresh();
       toast.success('Organization created');
       navigate('/');
     } catch (error: any) {
-      // Backend failed after the Clerk org was created — clean it up so retry doesn't orphan/duplicate it.
-      if (clerkOrg) await clerkOrg.destroy().catch(() => {});
+      // Only destroy the Clerk org if the backend hasn't persisted the DB record yet.
+      // Once backendDone is true both systems have the org — don't wipe Clerk side.
+      if (clerkOrg && !backendDone) await clerkOrg.destroy().catch(() => {});
       toast.error(error.message || 'Failed to create organization');
     } finally {
       setLoading(false);
@@ -88,6 +115,15 @@ export default function CreateOrganization() {
             {loading ? 'Creating...' : 'Create Organization'}
           </Button>
         </form>
+        <div className="mt-6 text-center">
+          <button
+            type="button"
+            onClick={() => logout()}
+            className="text-sm text-muted-foreground hover:text-foreground underline underline-offset-2"
+          >
+            Sign out and use a different account
+          </button>
+        </div>
       </div>
     </div>
   );

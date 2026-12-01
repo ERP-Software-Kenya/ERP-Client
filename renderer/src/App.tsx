@@ -102,8 +102,10 @@ function RouteFallback() {
 }
 
 function PublicOnlyRoute({ children }: { children: React.ReactNode }) {
-  const { user, syncing, bootPhase, sessionIssue } = useAuth();
+  const { user, syncing, bootPhase, sessionIssue, needsOrgSetup } = useAuth();
   if (syncing && clerk.session) return <AuthBootScreen phase={bootPhase ?? 'session'} />;
+  // Pending session needs org setup — the login form can't help; send to org creation.
+  if (needsOrgSetup) return <Navigate to="/onboarding/create-org" replace />;
   // Signed in with Clerk but account setup unfinished: the login form cannot help, show the explanation.
   if (sessionIssue) return <Navigate to="/" replace />;
   if (user) return <Navigate to="/" replace />;
@@ -112,8 +114,10 @@ function PublicOnlyRoute({ children }: { children: React.ReactNode }) {
 
 // Requires a valid Clerk session but not an org — used for the onboarding flow.
 function SessionRoute({ children }: { children: React.ReactNode }) {
-  const { user, syncing, bootPhase, sessionIssue } = useAuth();
+  const { user, syncing, bootPhase, sessionIssue, needsOrgSetup } = useAuth();
   if (syncing) return <AuthBootScreen phase={bootPhase ?? 'session'} />;
+  // Allow through when the session is pending org setup — CreateOrganization handles that case.
+  if (needsOrgSetup) return <>{children}</>;
   if (sessionIssue) return <Navigate to="/" replace />;
   if (!user) return <Navigate to="/login" replace />;
   return <>{children}</>;

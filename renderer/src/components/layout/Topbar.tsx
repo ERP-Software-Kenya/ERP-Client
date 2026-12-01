@@ -38,7 +38,6 @@ export default function Topbar() {
   const [isUnlockModalOpen, setIsUnlockModalOpen] = useState(false);
   
   const isOrgAdmin = user?.roles?.some((r) => ['org_admin', 'super_admin', 'org:admin', 'branch_manager'].includes(r));
-
   useCentrifugo(user);
 
   const name = [user?.firstName, user?.lastName].filter(Boolean).join(' ') || user?.email || 'User';
@@ -115,9 +114,9 @@ export default function Topbar() {
         </div>
       </details>
       
-      <BlackTabUnlockModal 
-        open={isUnlockModalOpen} 
-        onOpenChange={setIsUnlockModalOpen} 
+      <BlackTabUnlockModal
+        open={isUnlockModalOpen}
+        onOpenChange={setIsUnlockModalOpen}
       />
     </header>
   );
