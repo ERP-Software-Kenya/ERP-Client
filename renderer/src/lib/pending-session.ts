@@ -32,6 +32,7 @@ export async function resolvePendingSession(me: MeResponse): Promise<MeResponse>
   if (!clerkOrgId) return me;
 
   await clerk.setActive({ organization: clerkOrgId });
+  await clerk.session?.getToken({ skipCache: true });
   const refreshed = await AuthService.getMe();
   if (refreshed.sessionStatus === 'pending') {
     throw new PendingSessionError();

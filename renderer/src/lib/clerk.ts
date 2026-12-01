@@ -9,7 +9,7 @@ if (!publishableKey) {
 // FAPI call through the Vite proxy at /api/__clerk so requests are same-origin.
 // Same-origin requests carry cookies freely — no SameSite=Lax restriction.
 // In production Electron the main-process webRequest interceptors handle this.
-const proxyUrl = import.meta.env.DEV
+const proxyUrl = import.meta.env.DEV && typeof window !== 'undefined'
   ? `${window.location.origin}/api/__clerk`
   : undefined;
 
